@@ -68,3 +68,46 @@ def test_cli_demo_recalibrate_json() -> None:
     assert data["n"] == 20
     assert "recalibration" in data
     assert data["recalibration"]["temperature"] > 0
+
+
+def test_binning_reports_raw_score_and_distinct_decomposition():
+    report = cm.evaluate_calibration([(0.11, 1), (0.19, 0)], n_bins=5)
+    assert report.brier_score == pytest.approx(0.4141)
+    assert report.binned_brier_score == pytest.approx(0.3725)
+    assert report.binning_residual == pytest.approx(0.0416)
+    assert report.binned_brier_score == pytest.approx(
+        report.reliability - report.resolution + report.uncertainty
+    )
+
+
+def test_fractional_outcome_is_not_truncated():
+    with pytest.raises(ValueError, match="Outcome"):
+        cm.evaluate_calibration([(0.5, 0.9)])
+
+
+def test_web_backup_counts_one_latest_probability_per_resolved_question(tmp_path):
+    path = tmp_path / "web.json"
+    path.write_text(json.dumps({"version": 1, "rows": [
+        {"decision": {"result": 1}, "updates": [{"p": 99}, {"p": 1}]},
+        {"decision": {"result": 0}, "updates": [{"p": 100}]},
+        {"decision": {"result": "void"}, "updates": [{"p": 55}]},
+        {"decision": None, "updates": [{"p": 40}]},
+    ]}), encoding="utf-8")
+    assert cm.load_pairs(path) == [(0.01, 1), (1.0, 0)]
+    proc = subprocess.run(
+        [sys.executable, "calibration_metrics.py", "--input", str(path), "--json"],
+        capture_output=True, text=True, check=True,
+    )
+    data = json.loads(proc.stdout)
+    assert data["n"] == 2
+    assert data["brier_score"] == pytest.approx(0.99005)
+
+
+@pytest.mark.parametrize("percent,result", [(101, 1), ("10", 1), (80, "true"), (80, -1)])
+def test_web_backup_rejects_malformed_resolved_record(tmp_path, percent, result):
+    path = tmp_path / "bad.json"
+    path.write_text(json.dumps({"version": 1, "rows": [
+        {"decision": {"result": result}, "updates": [{"p": percent}]},
+    ]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid journal"):
+        cm.load_pairs(path)

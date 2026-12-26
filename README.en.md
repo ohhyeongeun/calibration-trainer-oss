@@ -12,28 +12,9 @@ A zero-build, local-first web trainer for epistemic calibration paired with a ze
 
 ## Features
 
-- **Web trainer (`index.html`)**
-  - Record a prediction in 30 seconds (proposition, confidence `0%–100%`, category, scheduled resolution date, one-line rationale)
-  - Automatic Brier score, overconfidence bias (`mean confidence - actual realization rate`), 5-bin SVG calibration curve (`y = x`)
-  - One-line post-mortem, automatic `localStorage` saving, and JSON export/import
-- **Quantitative calibration analysis CLI (`calibration_metrics.py`)**
-  - **Brier Score & Murphy (1973) three-part decomposition**: $\text{Brier} = \text{Reliability} - \text{Resolution} + \text{Uncertainty}$
-  - **ECE / MCE**: expected and maximum calibration error by bin
-  - **Log Loss (Cross-Entropy)** and golden-section-search-based **temperature scaling** recalibration
-  - JSON / CSV input support and an offline `--demo` mode
-
-## Repository Layout
-
-```text
-.
-├── index.html                           # Single-file web app (HTML/CSS/JS)
-├── calibration_metrics.py               # Zero-dependency Python 3 calibration metrics and recalibration CLI
-├── tests/
-│   └── test_calibration_metrics.py      # pytest unit tests
-├── README.md
-├── LICENSE                              # MIT License
-└── .gitignore
-```
+- **Korean-language web trainer:** record resolution criteria and counterevidence, update probabilities before the deadline, and review final and time-weighted Brier scores plus a ten-bin calibration table. Data stays in IndexedDB. JSON supports restoration and CLI analysis; the web CSV is for spreadsheets.
+- **Python CLI:** reports raw Brier, Brier after replacing forecasts with their bin means, the difference, Murphy terms, ECE/MCE, and log loss. The three Murphy terms reconstruct the binned score, not necessarily the raw score. Temperature scaling is evaluated in-sample unless you separately evaluate on held-out data.
+- The web interface comes from [Cognitive Resource Project 09](https://github.com/ohhyeongeun/cognitive-resource-project/tree/76afc653993ea768af4db1376dc9f4c258e5aa5d/09-calibration); see [its original MIT notice](LICENSE.web).
 
 ## Quick Start
 
@@ -49,12 +30,12 @@ python3 -m http.server 8000
 python3 calibration_metrics.py --demo --recalibrate
 
 # Analyze a JSON log exported from the web app (JSON output)
-python3 calibration_metrics.py --input predictions.json --bins 5 --recalibrate --json
+python3 calibration_metrics.py --input predictions.json --bins 5 --json
 ```
 
 ### 3. Run the tests
 ```bash
-pytest -q
+python3 -m pytest -q
 ```
 
 ## License

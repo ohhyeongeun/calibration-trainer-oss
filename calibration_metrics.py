@@ -4,7 +4,7 @@ Epistemic calibration metrics & post-hoc recalibration CLI (zero-dependency).
 
 Implements:
 - Brier Score and Murphy (1973) decomposition:
-  Brier = Reliability - Resolution + Uncertainty
+  Binned Brier = Reliability - Resolution + Uncertainty
 - Expected Calibration Error (ECE) and Maximum Calibration Error (MCE)
 - Binary Log Loss (Cross-Entropy)
 - Temperature Scaling recalibration via golden-section search on logit(p) / T
@@ -39,6 +39,8 @@ class CalibrationReport:
     base_rate: float
     overconfidence_bias: float
     brier_score: float
+    binned_brier_score: float
+    binning_residual: float
     reliability: float
     resolution: float
     uncertainty: float
@@ -49,7 +51,7 @@ class CalibrationReport:
 
 
 def _validate_pairs(pairs: Iterable[tuple[float, int]]) -> list[tuple[float, int]]:
-    data = [(float(p), int(y)) for p, y in pairs]
+    data = [(float(p), y) for p, y in pairs]
     if not data:
         raise ValueError("At least one (probability, outcome) pair is required.")
     for p, y in data:
@@ -57,7 +59,7 @@ def _validate_pairs(pairs: Iterable[tuple[float, int]]) -> list[tuple[float, int
             raise ValueError(f"Probability out of [0, 1]: {p}")
         if y not in (0, 1):
             raise ValueError(f"Outcome must be 0 or 1: {y}")
-    return data
+    return [(p, int(y)) for p, y in data]
 
 
 def brier_score(pairs: Iterable[tuple[float, int]]) -> float:
@@ -113,6 +115,12 @@ def evaluate_calibration(
     resolution = sum((b.count / n) * ((b.empirical_rate - base_rate) ** 2) for b in bins if b.count > 0)
     uncertainty = base_rate * (1.0 - base_rate)
 
+    binned_brier = math.fsum(
+        b.count / n * (b.empirical_rate * (1 - b.mean_pred) ** 2
+                       + (1 - b.empirical_rate) * b.mean_pred ** 2)
+        for b in bins if b.count
+    )
+
     ece = sum((b.count / n) * b.abs_gap for b in bins if b.count > 0)
     mce = max((b.abs_gap for b in bins if b.count > 0), default=0.0)
 
@@ -122,6 +130,8 @@ def evaluate_calibration(
         base_rate=base_rate,
         overconfidence_bias=mean_p - base_rate,
         brier_score=bs,
+        binned_brier_score=binned_brier,
+        binning_residual=bs - binned_brier,
         reliability=reliability,
         resolution=resolution,
         uncertainty=uncertainty,
@@ -180,6 +190,31 @@ def load_pairs(path: Path) -> list[tuple[float, int]]:
     suffix = path.suffix.lower()
     if suffix == ".json":
         raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict) and "rows" in raw:
+            if raw.get("version") != 1 or not isinstance(raw["rows"], list):
+                raise ValueError("Unsupported journal backup format")
+            pairs = []
+            for index, row in enumerate(raw["rows"], 1):
+                if not isinstance(row, dict) or "decision" not in row:
+                    raise ValueError(f"Invalid journal row {index}")
+                decision = row["decision"]
+                if decision is None:
+                    continue
+                if not isinstance(decision, dict) or "result" not in decision:
+                    raise ValueError(f"Invalid journal decision at row {index}")
+                result = decision["result"]
+                if result == "void":
+                    continue
+                updates = row.get("updates")
+                if not isinstance(updates, list) or not updates or not isinstance(updates[-1], dict):
+                    raise ValueError(f"Missing final prediction at row {index}")
+                percent = updates[-1].get("p")
+                if type(percent) is not int or not 0 <= percent <= 100:
+                    raise ValueError(f"Invalid journal probability at row {index}")
+                if type(result) is not int or result not in (0, 1):
+                    raise ValueError(f"Invalid journal outcome at row {index}")
+                pairs.append((percent / 100, result))
+            return _validate_pairs(pairs)
         if isinstance(raw, dict):
             raw = raw.get("predictions", raw.get("records", []))
         pairs: list[tuple[float, int]] = []
@@ -249,6 +284,7 @@ def main() -> int:
         t_opt = fit_temperature(pairs)
         after = evaluate_calibration(apply_temperature_scaling(pairs, t_opt), n_bins=args.bins)
         recal_info = {
+            "evaluation": "in_sample",
             "temperature": round(t_opt, 4),
             "brier_after": round(after.brier_score, 6),
             "ece_after": round(after.ece, 6),
@@ -268,6 +304,8 @@ def main() -> int:
     print(f"Empirical base rate : {report.base_rate:.4f}")
     print(f"Overconfidence bias : {report.overconfidence_bias:+.4f}")
     print(f"Brier score         : {report.brier_score:.4f}")
+    print(f"Binned Brier       : {report.binned_brier_score:.4f}")
+    print(f"Raw - binned gap   : {report.binning_residual:+.4f}")
     print(f"  - Reliability     : {report.reliability:.4f}")
     print(f"  - Resolution      : {report.resolution:.4f}")
     print(f"  - Uncertainty     : {report.uncertainty:.4f}")
@@ -276,7 +314,7 @@ def main() -> int:
     if recal_info:
         print("-" * 56)
         print(
-            f"Temperature Scaling : T={recal_info['temperature']:.4f} | "
+            f"Temperature Scaling (in-sample): T={recal_info['temperature']:.4f} | "
             f"Brier {report.brier_score:.4f}->{recal_info['brier_after']:.4f} | "
             f"ECE {report.ece:.4f}->{recal_info['ece_after']:.4f} | "
             f"LogLoss {report.log_loss:.4f}->{recal_info['log_loss_after']:.4f}"
