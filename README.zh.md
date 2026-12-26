@@ -12,28 +12,9 @@ A zero-build, local-first web trainer for epistemic calibration paired with a ze
 
 ## 主要功能
 
-- **Web 训练器（`index.html`）**
-  - 30 秒记录一次预测（命题、置信度 `0%–100%`、分类、预定判定日期、一行依据）
-  - 自动计算 Brier 分数、过度自信偏差（`平均置信度 - 实际实现率`）、5-bin SVG 校准曲线（`y = x`）
-  - 一行事后复盘（Post-Mortem）、`localStorage` 自动保存以及 JSON 导出/导入
-- **定量校准分析 CLI（`calibration_metrics.py`）**
-  - **Brier Score 与 Murphy (1973) 三分解**：$\text{Brier} = \text{Reliability} - \text{Resolution} + \text{Uncertainty}$
-  - **ECE / MCE**：各区间的期望与最大校准误差
-  - **Log Loss（交叉熵）**以及基于黄金分割搜索的**温度缩放（Temperature Scaling）**重新校准
-  - 支持 JSON / CSV 输入，并提供离线 `--demo` 模式
-
-## 文件结构
-
-```text
-.
-├── index.html                           # 单文件 Web 应用（HTML/CSS/JS）
-├── calibration_metrics.py               # Python 3 零依赖校准指标与重新校准 CLI
-├── tests/
-│   └── test_calibration_metrics.py      # pytest 单元测试
-├── README.md
-├── LICENSE                              # MIT License
-└── .gitignore
-```
+- **韩语网页训练器：**记录判定标准和反证，在截止日前更新概率。判定后可查看最终及时间加权 Brier 分数，以及十区间校准表。数据保存在 IndexedDB。JSON 用于恢复和 CLI 分析，网页 CSV 用于电子表格。
+- **Python CLI：**报告原始 Brier 分数、用区间平均概率计算的 Brier 分数、两者差值、Murphy 分解、ECE/MCE 及对数损失。Murphy 三项重构的是分箱后的分数。温度缩放的对比基于拟合样本，不代表样本外效果。
+- 网页来自[认知资源项目 09](https://github.com/ohhyeongeun/cognitive-resource-project/tree/76afc653993ea768af4db1376dc9f4c258e5aa5d/09-calibration)，保留[原 MIT 版权声明](LICENSE.web)。
 
 ## 快速开始
 
@@ -49,12 +30,12 @@ python3 -m http.server 8000
 python3 calibration_metrics.py --demo --recalibrate
 
 # 分析从 Web 应用导出的 JSON 日志（JSON 输出）
-python3 calibration_metrics.py --input predictions.json --bins 5 --recalibrate --json
+python3 calibration_metrics.py --input predictions.json --bins 5 --json
 ```
 
 ### 3. 运行测试
 ```bash
-pytest -q
+python3 -m pytest -q
 ```
 
 ## 许可证
