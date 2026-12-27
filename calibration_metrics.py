@@ -186,6 +186,18 @@ def fit_temperature(
     return (a + b) / 2.0
 
 
+def _legacy_outcome(value: object, row: int) -> int:
+    if isinstance(value, str):
+        label = value.strip().lower()
+        if label in ("1", "true", "yes"):
+            return 1
+        if label in ("0", "false", "no"):
+            return 0
+    elif type(value) in (bool, int, float) and value in (0, 1):
+        return int(value)
+    raise ValueError(f"Invalid outcome at row {row}: expected 0/1, true/false or yes/no")
+
+
 def load_pairs(path: Path) -> list[tuple[float, int]]:
     suffix = path.suffix.lower()
     if suffix == ".json":
@@ -218,7 +230,7 @@ def load_pairs(path: Path) -> list[tuple[float, int]]:
         if isinstance(raw, dict):
             raw = raw.get("predictions", raw.get("records", []))
         pairs: list[tuple[float, int]] = []
-        for item in raw:
+        for index, item in enumerate(raw, 1):
             outcome = item.get("outcome")
             if outcome is None:
                 continue
@@ -228,22 +240,24 @@ def load_pairs(path: Path) -> list[tuple[float, int]]:
             p = float(prob)
             if p > 1.0:
                 p = p / 100.0
-            y = 1 if outcome in (True, 1, "1", "true", "True", "yes", "YES") else 0
+            y = _legacy_outcome(outcome, index)
             pairs.append((p, y))
         return _validate_pairs(pairs)
     if suffix == ".csv":
         pairs = []
         with path.open("r", encoding="utf-8-sig") as f:
             reader = csv.DictReader(f)
-            for row in reader:
+            for index, row in enumerate(reader, 2):
                 prob_raw = row.get("probability") or row.get("prob") or row.get("confidence")
-                out_raw = row.get("outcome") or row.get("y")
-                if prob_raw is None or out_raw is None or out_raw == "":
+                out_raw = row.get("outcome")
+                if out_raw is None:
+                    out_raw = row.get("y")
+                if prob_raw is None or out_raw is None or not out_raw.strip():
                     continue
                 p = float(prob_raw)
                 if p > 1.0:
                     p = p / 100.0
-                y = 1 if out_raw.strip().lower() in ("1", "true", "yes") else 0
+                y = _legacy_outcome(out_raw, index)
                 pairs.append((p, y))
         return _validate_pairs(pairs)
     raise ValueError(f"Unsupported file format: {suffix} (expected .json or .csv)")

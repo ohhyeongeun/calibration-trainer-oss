@@ -111,3 +111,39 @@ def test_web_backup_rejects_malformed_resolved_record(tmp_path, percent, result)
     ]}), encoding="utf-8")
     with pytest.raises(ValueError, match="Invalid journal"):
         cm.load_pairs(path)
+
+
+@pytest.mark.parametrize("outcome", ["pending", "typo", 0.9, -1])
+def test_legacy_json_rejects_unknown_outcome(tmp_path, outcome):
+    path = tmp_path / "legacy.json"
+    path.write_text(json.dumps([{"probability": 0.9, "outcome": outcome}]), encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid outcome at row 1"):
+        cm.load_pairs(path)
+
+
+def test_legacy_json_resolved_and_null_outcomes(tmp_path):
+    path = tmp_path / "legacy.json"
+    path.write_text(json.dumps({"predictions": [
+        {"probability": 0.9, "outcome": " YES "},
+        {"probability": 40, "outcome": False},
+        {"probability": 0.2, "outcome": None},
+    ]}), encoding="utf-8")
+    assert cm.load_pairs(path) == [(0.9, 1), (0.4, 0)]
+
+
+def test_legacy_csv_resolved_and_blank_outcomes(tmp_path):
+    path = tmp_path / "legacy.csv"
+    path.write_text("probability,outcome\n0.9,YES\n40,0\n0.2,\n", encoding="utf-8")
+    assert cm.load_pairs(path) == [(0.9, 1), (0.4, 0)]
+
+
+def test_legacy_csv_reports_invalid_outcome_line_to_cli(tmp_path):
+    path = tmp_path / "legacy.csv"
+    path.write_text("probability,outcome\n40,no\n0.9,pending\n", encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, "calibration_metrics.py", "--input", str(path), "--json"],
+        capture_output=True, text=True,
+    )
+    assert proc.returncode != 0
+    assert "Invalid outcome at row 3" in proc.stderr
+    assert not proc.stdout
