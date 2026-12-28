@@ -8,6 +8,8 @@ A **local-first calibration trainer** that runs directly in the browser with no 
 
 A zero-build, local-first web trainer for epistemic calibration paired with a zero-dependency Python 3 analysis CLI (`calibration_metrics.py`) implementing Murphy (1973) Brier score decomposition, ECE/MCE, log loss, and post-hoc temperature scaling.
 
+See [the Rust CLI build and usage guide](rust/README.md) for an alternative that reads the same journal backups and CSV files.
+
 ---
 
 ## Features

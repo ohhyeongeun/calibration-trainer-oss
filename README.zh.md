@@ -8,6 +8,8 @@
 
 A zero-build, local-first web trainer for epistemic calibration paired with a zero-dependency Python 3 analysis CLI (`calibration_metrics.py`) implementing Murphy (1973) Brier score decomposition, ECE/MCE, log loss, and post-hoc temperature scaling.
 
+也可使用 [Rust CLI（构建与使用说明）](rust/README.md) 读取日志备份和 CSV 文件。
+
 ---
 
 ## 主要功能
