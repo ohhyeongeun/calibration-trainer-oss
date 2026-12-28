@@ -1,13 +1,13 @@
 # calibration-metrics (Rust CLI)
 
-High-performance Rust port of [`calibration_metrics.py`](../calibration_metrics.py) with full numerical and CLI parity.
+High-performance Rust port of [`calibration_metrics.py`](../calibration_metrics.py) with shared input formats and calibration metrics.
 
 ## Features
 
-- **Brier Score & Murphy (1973) Decomposition**: `Brier = Reliability - Resolution + Uncertainty`
+- **Raw and binned Brier scores**: the Murphy decomposition reconstructs the binned Brier score, not necessarily the raw score
 - **ECE / MCE**: Expected and Maximum Calibration Error across configurable equal-width bins
 - **Binary Log Loss** and **Temperature Scaling** recalibration via golden-section search on `logit(p) / T`
-- **JSON & CSV input** (including UTF-8 BOM and `0–100` percentage normalization) plus built-in `--demo` dataset
+- **Web journal JSON backups (v1), legacy JSON and CSV** (including CSV UTF-8 BOM, missing optional trailing fields, and legacy percentage normalization). Unresolved/void journal entries are excluded; invalid outcome labels are rejected.
 
 ## Build & Test
 

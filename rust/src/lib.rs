@@ -49,6 +49,8 @@ pub struct CalibrationReport {
     pub base_rate: f64,
     pub overconfidence_bias: f64,
     pub brier_score: f64,
+    pub binned_brier_score: f64,
+    pub binning_residual: f64,
     pub reliability: f64,
     pub resolution: f64,
     pub uncertainty: f64,
@@ -176,6 +178,11 @@ pub fn evaluate_calibration(
         }
     }
     let uncertainty = base_rate * (1.0 - base_rate);
+    let binned_brier = bins.iter().map(|b| {
+        let o = b.empirical_rate;
+        let p = b.mean_pred;
+        b.count as f64 / nf * (o * (1.0-p).powi(2) + (1.0-o) * p.powi(2))
+    }).sum::<f64>();
 
     Ok(CalibrationReport {
         n,
@@ -183,6 +190,8 @@ pub fn evaluate_calibration(
         base_rate,
         overconfidence_bias: mean_p - base_rate,
         brier_score: bs,
+        binned_brier_score: binned_brier,
+        binning_residual: bs - binned_brier,
         reliability,
         resolution,
         uncertainty,
@@ -267,13 +276,59 @@ fn parse_json_prob(val: &Value) -> Result<f64, CalibrationError> {
     }
 }
 
-fn parse_json_outcome(val: &Value) -> u8 {
-    match val {
-        Value::Bool(true) => 1,
-        Value::Number(n) if n.as_i64() == Some(1) || n.as_f64() == Some(1.0) => 1,
-        Value::String(s) if matches!(s.as_str(), "1" | "true" | "True" | "yes" | "YES") => 1,
-        _ => 0,
+fn parse_label(label: &str) -> Option<u8> {
+    match label.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" => Some(1),
+        "0" | "false" | "no" => Some(0),
+        _ => None,
     }
+}
+
+fn invalid_outcome(row: usize) -> CalibrationError {
+    CalibrationError(format!("Invalid outcome at row {row}: expected 0/1, true/false or yes/no"))
+}
+
+fn parse_json_outcome(val: &Value, row: usize) -> Result<u8, CalibrationError> {
+    match val {
+        Value::Bool(b) => Some(u8::from(*b)),
+        Value::Number(n) => match n.as_f64() {
+            Some(0.0) => Some(0),
+            Some(1.0) => Some(1),
+            _ => None,
+        },
+        Value::String(s) => parse_label(s),
+        _ => None,
+    }.ok_or_else(|| invalid_outcome(row))
+}
+
+fn load_journal(raw: &Value, rows: &Value) -> Result<Vec<(f64, u8)>, CalibrationError> {
+    let rows = rows.as_array()
+        .filter(|_| raw.get("version").and_then(Value::as_f64) == Some(1.0))
+        .ok_or_else(|| CalibrationError("Unsupported journal backup format".into()))?;
+    let mut pairs = Vec::with_capacity(rows.len());
+    for (i, row) in rows.iter().enumerate() {
+        let i = i + 1;
+        let decision = row.get("decision")
+            .ok_or_else(|| CalibrationError(format!("Invalid journal row {i}")))?;
+        if decision.is_null() {
+            continue;
+        }
+        let result = decision.get("result")
+            .ok_or_else(|| CalibrationError(format!("Invalid journal decision at row {i}")))?;
+        if result.as_str() == Some("void") {
+            continue;
+        }
+        let final_update = row.get("updates").and_then(Value::as_array)
+            .and_then(|updates| updates.last()).and_then(Value::as_object)
+            .ok_or_else(|| CalibrationError(format!("Missing final prediction at row {i}")))?;
+        let percent = final_update.get("p").and_then(Value::as_u64).filter(|p| *p <= 100)
+            .ok_or_else(|| CalibrationError(format!("Invalid journal probability at row {i}")))?;
+        let outcome = result.as_u64().filter(|y| *y <= 1)
+            .ok_or_else(|| CalibrationError(format!("Invalid journal outcome at row {i}")))?;
+        pairs.push((percent as f64 / 100.0, outcome as u8));
+    }
+    validate_pairs(&pairs)?;
+    Ok(pairs)
 }
 
 pub fn load_pairs(path: &Path) -> Result<Vec<(f64, u8)>, CalibrationError> {
@@ -288,6 +343,10 @@ pub fn load_pairs(path: &Path) -> Result<Vec<(f64, u8)>, CalibrationError> {
         let raw: Value = serde_json::from_str(&text)
             .map_err(|e| CalibrationError(format!("JSON parse error: {e}")))?;
 
+        if let Some(rows) = raw.get("rows") {
+            return load_journal(&raw, rows);
+        }
+
         let items = match &raw {
             Value::Array(arr) => arr.as_slice(),
             Value::Object(map) => map
@@ -300,18 +359,17 @@ pub fn load_pairs(path: &Path) -> Result<Vec<(f64, u8)>, CalibrationError> {
         };
 
         let mut pairs = Vec::with_capacity(items.len());
-        for item in items {
-            let Some(obj) = item.as_object() else {
-                continue;
-            };
+        for (index, item) in items.iter().enumerate() {
+            let row = index + 1;
+            let obj = item.as_object().ok_or_else(|| CalibrationError(format!("Invalid prediction at row {row}")))?;
             let Some(outcome) = obj.get("outcome").filter(|v| !v.is_null()) else {
                 continue;
             };
             let Some(prob) = obj
                 .get("probability")
+                .or_else(|| obj.get("prob"))
+                .or_else(|| obj.get("confidence"))
                 .filter(|v| !v.is_null())
-                .or_else(|| obj.get("prob").filter(|v| !v.is_null()))
-                .or_else(|| obj.get("confidence").filter(|v| !v.is_null()))
             else {
                 continue;
             };
@@ -320,7 +378,7 @@ pub fn load_pairs(path: &Path) -> Result<Vec<(f64, u8)>, CalibrationError> {
             if p > 1.0 {
                 p /= 100.0;
             }
-            let y = parse_json_outcome(outcome);
+            let y = parse_json_outcome(outcome, row)?;
             pairs.push((p, y));
         }
         validate_pairs(&pairs)?;
@@ -330,7 +388,7 @@ pub fn load_pairs(path: &Path) -> Result<Vec<(f64, u8)>, CalibrationError> {
     if suffix == ".csv" {
         let content = fs::read_to_string(path)?;
         let trimmed = content.strip_prefix('\u{feff}').unwrap_or(&content);
-        let mut rdr = csv::ReaderBuilder::new().from_reader(trimmed.as_bytes());
+        let mut rdr = csv::ReaderBuilder::new().flexible(true).from_reader(trimmed.as_bytes());
         let headers = rdr
             .headers()
             .map_err(|e| CalibrationError(format!("CSV header error: {e}")))?
@@ -343,7 +401,7 @@ pub fn load_pairs(path: &Path) -> Result<Vec<(f64, u8)>, CalibrationError> {
             .collect();
 
         let mut pairs = Vec::new();
-        for record in rdr.records() {
+        for (index, record) in rdr.records().enumerate() {
             let rec = record.map_err(|e| CalibrationError(format!("CSV row error: {e}")))?;
             let get_non_empty = |keys: &[&str]| -> Option<&str> {
                 for key in keys {
@@ -361,9 +419,13 @@ pub fn load_pairs(path: &Path) -> Result<Vec<(f64, u8)>, CalibrationError> {
             let Some(prob_raw) = get_non_empty(&["probability", "prob", "confidence"]) else {
                 continue;
             };
-            let Some(out_raw) = get_non_empty(&["outcome", "y"]) else {
+            let get = |key: &str| header_idx.get(key).and_then(|&idx| rec.get(idx));
+            let Some(out_raw) = get("outcome").or_else(|| get("y")) else {
                 continue;
             };
+            if out_raw.trim().is_empty() {
+                continue;
+            }
 
             let mut p: f64 = prob_raw
                 .trim()
@@ -372,10 +434,7 @@ pub fn load_pairs(path: &Path) -> Result<Vec<(f64, u8)>, CalibrationError> {
             if p > 1.0 {
                 p /= 100.0;
             }
-            let y = match out_raw.trim().to_ascii_lowercase().as_str() {
-                "1" | "true" | "yes" => 1,
-                _ => 0,
-            };
+            let y = parse_label(out_raw).ok_or_else(|| invalid_outcome(index + 2))?;
             pairs.push((p, y));
         }
         validate_pairs(&pairs)?;

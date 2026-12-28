@@ -1,29 +1,39 @@
-﻿name: Rust CLI CI
+name: Rust CLI CI
 
 on:
   push:
     branches: [main, feat/rust-cli]
     paths:
       - 'rust/**'
+      - 'calibration_metrics.py'
       - '.github/workflows/rust-cli.yml'
   pull_request:
     paths:
       - 'rust/**'
+      - 'calibration_metrics.py'
       - '.github/workflows/rust-cli.yml'
+
+permissions:
+  contents: read
 
 jobs:
   test-and-build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: rust
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
       - name: Run tests
-        run: cargo test --all-targets
+        run: cargo test --locked --all-targets
       - name: Build release binary
-        run: cargo build --release
+        run: cargo build --locked --release
+      - name: Compare Python and Rust reports
+        run: python3 tests/check_parity.py target/release/calibration-metrics

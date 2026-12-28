@@ -167,3 +167,49 @@ fn test_cli_no_args_exits_1() {
     let out = Command::new(bin).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
 }
+
+#[test]
+fn shortened_csv_records_and_blank_outcomes() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("preds.csv");
+    fs::write(&path, "probability,outcome,y,note\n0.8,1\n0.2,0,,checked\n0.7,,1,unresolved\n0.4\n").unwrap();
+    assert_eq!(load_pairs(&path).unwrap(), vec![(0.8, 1), (0.2, 0)]);
+}
+
+#[test]
+fn invalid_outcomes_fail_instead_of_counting_as_no() {
+    let tmp = TempDir::new().unwrap();
+    let csv = tmp.path().join("preds.csv");
+    fs::write(&csv, "probability,outcome\n0.8,1\n0.4,pending\n").unwrap();
+    assert!(load_pairs(&csv).unwrap_err().to_string().contains("row 3"));
+    let json = tmp.path().join("preds.json");
+    fs::write(&json, r#"[{"probability":0.4,"outcome":0.5}]"#).unwrap();
+    assert!(load_pairs(&json).unwrap_err().to_string().contains("row 1"));
+}
+
+#[test]
+fn journal_v1_uses_final_prediction_and_skips_unresolved_and_void() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("journal.json");
+    let backup = json!({"version":1,"rows":[
+        {"decision":{"result":1},"updates":[{"p":40},{"p":80}]},
+        {"decision":{"result":0},"updates":[{"p":20}]},
+        {"decision":null},
+        {"decision":{"result":"void"}}
+    ]});
+    fs::write(&path, backup.to_string()).unwrap();
+    assert_eq!(load_pairs(&path).unwrap(), vec![(0.8, 1), (0.2, 0)]);
+    fs::write(&path, r#"{"version":1,"rows":[{"decision":{"result":true},"updates":[{"p":50}]}]}"#).unwrap();
+    assert!(load_pairs(&path).is_err());
+}
+
+#[test]
+fn raw_and_binned_brier_are_reported_separately() {
+    let report = evaluate_calibration(&[(0.21, 1), (0.39, 0)], 5).unwrap();
+    assert!((report.binning_residual).abs() > 1e-3);
+    assert_approx(
+        report.binned_brier_score,
+        report.reliability - report.resolution + report.uncertainty,
+        1e-12,
+    );
+}

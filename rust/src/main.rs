@@ -84,6 +84,8 @@ fn run(cli: Cli) -> Result<u8, CalibrationError> {
     println!("Empirical base rate : {:.4}", report.base_rate);
     println!("Overconfidence bias : {:+.4}", report.overconfidence_bias);
     println!("Brier score         : {:.4}", report.brier_score);
+    println!("Binned Brier        : {:.4}", report.binned_brier_score);
+    println!("Raw - binned gap    : {:+.4}", report.binning_residual);
     println!("  - Reliability     : {:.4}", report.reliability);
     println!("  - Resolution      : {:.4}", report.resolution);
     println!("  - Uncertainty     : {:.4}", report.uncertainty);
